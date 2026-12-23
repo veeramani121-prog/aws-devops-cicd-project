@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -46,15 +47,61 @@ pipeline {
             }
         }
 
-        stage('Deploy to AWS EC2') {
+        stage('Deploy with Automatic Rollback') {
             steps {
                 sshagent(credentials: ['ec2-ssh-key']) {
                     sh '''
-                        ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST "
-                            sudo docker pull $DOCKER_IMAGE:latest &&
-                            sudo docker rm -f devops-api || true
-                            sudo docker run -d --name devops-api -p 80:8000 --restart unless-stopped $DOCKER_IMAGE:latest
-                        "
+                        ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST '
+                            set -e
+
+                            IMAGE="$DOCKER_IMAGE:latest"
+                            OLD_IMAGE=""
+
+                            if sudo docker inspect devops-api >/dev/null 2>&1; then
+                                OLD_IMAGE=$(sudo docker inspect --format="{{.Config.Image}}" devops-api)
+                            fi
+
+                            echo "Previous image: $OLD_IMAGE"
+
+                            sudo docker pull "$IMAGE"
+
+                            if [ -n "$OLD_IMAGE" ]; then
+                                sudo docker tag "$OLD_IMAGE" rollback-image:previous
+                            fi
+
+                            sudo docker rm -f devops-api 2>/dev/null || true
+
+                            sudo docker run -d \
+                                --name devops-api \
+                                -p 80:8000 \
+                                --restart unless-stopped \
+                                "$IMAGE"
+
+                            sleep 15
+
+                            if sudo docker inspect --format="{{.State.Health.Status}}" devops-api | grep -q healthy; then
+                                echo "New deployment is healthy!"
+                            else
+                                echo "Deployment failed. Rolling back..."
+
+                                sudo docker rm -f devops-api || true
+
+                                if sudo docker image inspect rollback-image:previous >/dev/null 2>&1; then
+                                    sudo docker run -d \
+                                        --name devops-api \
+                                        -p 80:8000 \
+                                        --restart unless-stopped \
+                                        rollback-image:previous
+
+                                    echo "Previous version restored."
+                                else
+                                    echo "No previous image available for rollback."
+                                    exit 1
+                                fi
+
+                                exit 1
+                            fi
+                        '
                     '''
                 }
             }
