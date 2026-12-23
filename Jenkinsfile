@@ -13,30 +13,61 @@ pipeline {
                 checkout scm
             }
         }
+
+        stage('Run Tests') {
+            steps {
+                sh '''
+                    python3 -m venv jenkins-venv
+                    . jenkins-venv/bin/activate
+                    pip install fastapi httpx pytest
+                    python -m pytest -v
+                '''
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                sh 'docker build -t $DOCKER_IMAGE:latest .'
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-creds',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_PASS'
+                )]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+                        docker push $DOCKER_IMAGE:latest
+                        docker logout
+                    '''
+                }
+            }
+        }
+
         stage('Deploy with Automatic Rollback') {
             steps {
                 sshagent(credentials: ['ec2-ssh-key']) {
                     sh '''
-                    ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST 'bash -s' <<'REMOTE'
-                    set -eu
-                    IMAGE='vishwaveera24/aws-devops-api:latest'
-                    OLD_IMAGE_ID=''
+                        ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST 'bash -s' <<'REMOTE'
+set -eu
 
-# Save the exact image ID currently running
+IMAGE='vishwaveera24/aws-devops-api:latest'
+OLD_IMAGE_ID=''
+
 if sudo docker inspect devops-api >/dev/null 2>&1; then
     OLD_IMAGE_ID=$(sudo docker inspect --format='{{.Image}}' devops-api)
 fi
 
 echo "Previous image ID: $OLD_IMAGE_ID"
 
-# Download the new image
 sudo docker pull "$IMAGE"
 
-# Replace the running container
 sudo docker rm -f devops-api >/dev/null 2>&1 || true
 sudo docker run -d --name devops-api -p 80:8000 --restart unless-stopped "$IMAGE"
 
-# Test the new deployment
 healthy=0
 for attempt in $(seq 1 10); do
     if curl -fsS http://127.0.0.1/health >/dev/null; then
@@ -51,8 +82,7 @@ if [ "$healthy" -eq 1 ]; then
     exit 0
 fi
 
-# Restore the previous image if deployment failed
-echo "New deployment failed. Starting rollback..."
+echo "Deployment failed. Rolling back..."
 sudo docker rm -f devops-api >/dev/null 2>&1 || true
 
 if [ -n "$OLD_IMAGE_ID" ]; then
@@ -70,15 +100,17 @@ if [ -n "$OLD_IMAGE_ID" ]; then
     if [ "$rollback_healthy" -eq 1 ]; then
         echo "Previous image restored and healthy."
     else
-        echo "Rollback started, but its health check failed."
+        echo "Rollback health check failed."
     fi
 else
-    echo "No previous container image available for rollback."
+    echo "No previous image available for rollback."
 fi
 
 exit 1
 REMOTE
-            '''
+                    '''
+                }
+            }
         }
     }
 }
