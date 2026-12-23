@@ -1,110 +1,72 @@
 
-pipeline {
-    agent any
 
-    environment {
-        DOCKER_IMAGE = 'vishwaveera24/aws-devops-api'
-        EC2_HOST = '52.66.17.133'
-    }
+stage('Deploy with Automatic Rollback') {
+    steps {
+        sshagent(credentials: ['ec2-ssh-key']) {
+            sh '''
+                ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST 'bash -s' <<'REMOTE'
+set -eu
 
-    stages {
-        stage('Checkout Code') {
-            steps {
-                checkout scm
-            }
-        }
+IMAGE='vishwaveera24/aws-devops-api:latest'
+OLD_IMAGE_ID=''
 
-        stage('Run Tests') {
-            steps {
-                sh '''
-                    python3 -m venv jenkins-venv
-                    . jenkins-venv/bin/activate
-                    pip install fastapi httpx pytest
-                    python -m pytest -v
-                '''
-            }
-        }
+# Save the exact image ID currently running
+if sudo docker inspect devops-api >/dev/null 2>&1; then
+    OLD_IMAGE_ID=$(sudo docker inspect --format='{{.Image}}' devops-api)
+fi
 
-        stage('Build Docker Image') {
-            steps {
-                sh 'docker build -t $DOCKER_IMAGE:latest .'
-            }
-        }
+echo "Previous image ID: $OLD_IMAGE_ID"
 
-        stage('Push to Docker Hub') {
-            steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub-creds',
-                    usernameVariable: 'DOCKER_USER',
-                    passwordVariable: 'DOCKER_PASS'
-                )]) {
-                    sh '''
-                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
-                        docker push $DOCKER_IMAGE:latest
-                        docker logout
-                    '''
-                }
-            }
-        }
+# Download the new image
+sudo docker pull "$IMAGE"
 
-        stage('Deploy with Automatic Rollback') {
-            steps {
-                sshagent(credentials: ['ec2-ssh-key']) {
-                    sh '''
-                        ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST '
-                            set -e
+# Replace the running container
+sudo docker rm -f devops-api >/dev/null 2>&1 || true
+sudo docker run -d --name devops-api -p 80:8000 --restart unless-stopped "$IMAGE"
 
-                            IMAGE="vishwaveera24/aws-devops-api:latest"
-                            OLD_IMAGE=""
+# Test the new deployment
+healthy=0
+for attempt in $(seq 1 10); do
+    if curl -fsS http://127.0.0.1/health >/dev/null; then
+        healthy=1
+        break
+    fi
+    sleep 3
+done
 
-                            if sudo docker inspect devops-api >/dev/null 2>&1; then
-                                OLD_IMAGE=$(sudo docker inspect --format="{{.Config.Image}}" devops-api)
-                            fi
+if [ "$healthy" -eq 1 ]; then
+    echo "New deployment passed HTTP health check."
+    exit 0
+fi
 
-                            echo "Previous image: $OLD_IMAGE"
+# Restore the previous image if deployment failed
+echo "New deployment failed. Starting rollback..."
+sudo docker rm -f devops-api >/dev/null 2>&1 || true
 
-                            sudo docker pull "$IMAGE"
+if [ -n "$OLD_IMAGE_ID" ]; then
+    sudo docker run -d --name devops-api -p 80:8000 --restart unless-stopped "$OLD_IMAGE_ID"
 
-                            if [ -n "$OLD_IMAGE" ]; then
-                                sudo docker tag "$OLD_IMAGE" vishwaveera24/aws-devops-api:rollback
-                            fi
+    rollback_healthy=0
+    for attempt in $(seq 1 10); do
+        if curl -fsS http://127.0.0.1/health >/dev/null; then
+            rollback_healthy=1
+            break
+        fi
+        sleep 3
+    done
 
-                            sudo docker rm -f devops-api 2>/dev/null || true
+    if [ "$rollback_healthy" -eq 1 ]; then
+        echo "Previous image restored and healthy."
+    else
+        echo "Rollback started, but its health check failed."
+    fi
+else
+    echo "No previous container image available for rollback."
+fi
 
-                            sudo docker run -d \
-                                --name devops-api \
-                                -p 80:8000 \
-                                --restart unless-stopped \
-                                "$IMAGE"
-
-                            sleep 15
-
-                            if sudo docker inspect --format="{{.State.Health.Status}}" devops-api | grep -q healthy; then
-                                echo "New deployment is healthy!"
-                            else
-                                echo "Deployment failed. Rolling back..."
-
-                                sudo docker rm -f devops-api || true
-
-                                if sudo docker image inspect rollback-image:previous >/dev/null 2>&1; then
-                                    sudo docker run -d \
-                                        --name devops-api \
-                                        -p 80:8000 \
-                                        --restart unless-stopped \
-                                        vishwaveera24/aws-devops-api:rollback
-
-                                    echo "Previous version restored."
-                                else
-                                    echo "No previous image available for rollback."
-                                    exit 1
-                                fi
-
-                                exit 1
-                            fi
-                        '
-                    '''
-                }
-            }
+exit 1
+REMOTE
+            '''
         }
     }
 }
