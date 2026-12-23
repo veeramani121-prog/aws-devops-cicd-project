@@ -16,8 +16,10 @@ pipeline {
         stage('Run Tests') {
             steps {
                 sh '''
-                    python3 -m pip install fastapi httpx pytest
-                    python3 -m pytest -v
+                    python3 -m venv jenkins-venv
+                    . jenkins-venv/bin/activate
+                    pip install fastapi httpx pytest
+                    pytest -v
                 '''
             }
         }
