@@ -1,14 +1,26 @@
 
+pipeline {
+    agent any
 
-stage('Deploy with Automatic Rollback') {
-    steps {
-        sshagent(credentials: ['ec2-ssh-key']) {
-            sh '''
-                ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST 'bash -s' <<'REMOTE'
-set -eu
+    environment {
+        DOCKER_IMAGE = 'vishwaveera24/aws-devops-api'
+        EC2_HOST = '52.66.17.133'
+    }
 
-IMAGE='vishwaveera24/aws-devops-api:latest'
-OLD_IMAGE_ID=''
+    stages {
+        stage('Checkout Code') {
+            steps {
+                checkout scm
+            }
+        }
+        stage('Deploy with Automatic Rollback') {
+            steps {
+                sshagent(credentials: ['ec2-ssh-key']) {
+                    sh '''
+                    ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST 'bash -s' <<'REMOTE'
+                    set -eu
+                    IMAGE='vishwaveera24/aws-devops-api:latest'
+                    OLD_IMAGE_ID=''
 
 # Save the exact image ID currently running
 if sudo docker inspect devops-api >/dev/null 2>&1; then
