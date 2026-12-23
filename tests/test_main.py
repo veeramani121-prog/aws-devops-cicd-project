@@ -6,7 +6,7 @@ client = TestClient(app)
 def test_home():
     response = client.get("/")
     assert response.status_code == 200
-    assert response.json()["message"] == "Welcome to AWS DevOps CI/CD Project!"
+    assert response.json()["message"] == "Welcome to Version 2 - Automated AWS Deployment!"
 
 def test_health():
     response = client.get("/health")
