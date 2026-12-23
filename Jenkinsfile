@@ -66,7 +66,7 @@ echo "Previous image ID: $OLD_IMAGE_ID"
 sudo docker pull "$IMAGE"
 
 sudo docker rm -f devops-api >/dev/null 2>&1 || true
-sudo docker run -d --name devops-api -p 80:8000 --restart unless-stopped "$IMAGE"
+sudo docker run -d --name devops-api -p 8000:8000 --restart unless-stopped "$IMAGE"
 
 healthy=0
 for attempt in $(seq 1 10); do
@@ -86,7 +86,7 @@ echo "Deployment failed. Rolling back..."
 sudo docker rm -f devops-api >/dev/null 2>&1 || true
 
 if [ -n "$OLD_IMAGE_ID" ]; then
-    sudo docker run -d --name devops-api -p 80:8000 --restart unless-stopped "$OLD_IMAGE_ID"
+    sudo docker run -d --name devops-api -p 8000:8000 --restart unless-stopped "$OLD_IMAGE_ID"
 
     rollback_healthy=0
     for attempt in $(seq 1 10); do
