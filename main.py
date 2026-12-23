@@ -5,7 +5,7 @@ app = FastAPI()
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to AWS DevOps CI/CD Project!",
+        "message": "Welcome to Version 2 - Automated AWS Deployment!",
         "status": "Running successfully"
     }
 
