@@ -54,7 +54,7 @@ pipeline {
                         ssh -o StrictHostKeyChecking=no ubuntu@$EC2_HOST '
                             set -e
 
-                            IMAGE="$DOCKER_IMAGE:latest"
+                            IMAGE="vishwaveera24/aws-devops-api:latest"
                             OLD_IMAGE=""
 
                             if sudo docker inspect devops-api >/dev/null 2>&1; then
@@ -66,7 +66,7 @@ pipeline {
                             sudo docker pull "$IMAGE"
 
                             if [ -n "$OLD_IMAGE" ]; then
-                                sudo docker tag "$OLD_IMAGE" rollback-image:previous
+                                sudo docker tag "$OLD_IMAGE" vishwaveera24/aws-devops-api:rollback
                             fi
 
                             sudo docker rm -f devops-api 2>/dev/null || true
@@ -91,7 +91,7 @@ pipeline {
                                         --name devops-api \
                                         -p 80:8000 \
                                         --restart unless-stopped \
-                                        rollback-image:previous
+                                        vishwaveera24/aws-devops-api:rollback
 
                                     echo "Previous version restored."
                                 else
