@@ -19,7 +19,7 @@ pipeline {
                     python3 -m venv jenkins-venv
                     . jenkins-venv/bin/activate
                     pip install fastapi httpx pytest
-                    pytest -v
+                    python -m pytest -v
                 '''
             }
         }
